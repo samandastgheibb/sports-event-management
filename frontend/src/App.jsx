@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
+import { useParams, useNavigate, BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
 import { useEffect, useState } from 'react'
 import reactLogo from './assets/react.svg'
 import viteLogo from '/vite.svg'
@@ -9,6 +9,30 @@ function Events() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [sportFilter, setSportFilter] = useState('All');
+
+  const handleDelete = async (id) => {
+    if (!window.confirm("Are you sure you want to delete this event?")) {
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        `http://localhost:8000/events/${id}`,
+        { method: "DELETE" }
+      );
+
+      if (!response.ok) {
+        throw new Error("Failed to delete event");
+      }
+
+      setEvents(previous =>
+        previous.filter(event => event.id !== id)
+      );
+
+    } catch (error) {
+      alert(error.message);
+    }
+  };
 
   useEffect(() => {
     fetch('http://localhost:8000/eventResults')
@@ -63,6 +87,7 @@ function Events() {
                 <th>Sport</th>
                 <th>Team 1</th>
                 <th>Team 2</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -74,6 +99,8 @@ function Events() {
                   <td><span className="badge d-inline-block text-center" style={{backgroundColor: '#e30613', color: '#fff', fontWeight: 500, minWidth: '80px', width: '100px', borderRadius: '12px', fontSize: '1rem'}}>{event.sport}</span></td>
                   <td><span className="fw-semibold" style={{color: darkBlue}}>{event.team1}</span></td>
                   <td><span className="fw-semibold" style={{color: darkBlue}}>{event.team2}</span></td>
+                  <td><Link className="btn btn-outline-primary btn-sm me-2" to={`/edit-event/${event.id}`}>Edit</Link>
+                    <button className="btn btn-outline-danger btn-sm" onClick={() => handleDelete(event.id)}> Delete</button></td>
                 </tr>
               ))}
             </tbody>
@@ -82,9 +109,15 @@ function Events() {
       </div>
     </div>
   );
+
+  
+
 }
 
 function AddEvent() {
+  const { eventId } = useParams();
+  const navigate = useNavigate();
+  const [ready, setReady] = useState(!eventId);
   const [sports, setSports] = useState([]);
   const [teams, setTeams] = useState([]);
   const [form, setForm] = useState({
@@ -99,15 +132,35 @@ function AddEvent() {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    fetch('http://localhost:8000/sports')
-      .then(res => res.json())
-      .then(setSports)
-      .catch(() => setSports([]));
-    fetch('http://localhost:8000/teams')
-      .then(res => res.json())
-      .then(setTeams)
-      .catch(() => setTeams([]));
-  }, []);
+    const controller = new AbortController();
+    async function read(path) {
+      const response = await fetch('http://localhost:8000' + path, { signal: controller.signal });
+      if (!response.ok) throw new Error('Could not load ' + path);
+      return response.json();
+    }
+    setReady(false);
+    setError(null);
+    Promise.all([read('/sports'), read('/teams'), eventId ? read('/events/' + eventId + '/edit') : null])
+      .then(([sports, teams, fixture]) => {
+        if (controller.signal.aborted) return;
+        setSports(sports);
+        setTeams(teams);
+        if (fixture) {
+          setForm({
+            event_date: fixture.event_date,
+            event_time: fixture.event_time,
+            sport_id: String(fixture.sport_id),
+            team1_id: String(fixture.team1_id),
+            team2_id: String(fixture.team2_id)
+          });
+        }
+        setReady(true);
+      })
+      .catch(err => {
+        if (!controller.signal.aborted) setError(err.message);
+      });
+    return () => controller.abort();
+  }, [eventId]);
 
   const handleChange = e => {
     setForm({ ...form, [e.target.name]: e.target.value });
@@ -129,6 +182,24 @@ function AddEvent() {
     }
     setLoading(true);
     try {
+      if (eventId) {
+        const response = await fetch('http://localhost:8000/events/' + eventId, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...form,
+            sport_id: Number(form.sport_id),
+            team1_id: Number(form.team1_id),
+            team2_id: Number(form.team2_id)
+          })
+        });
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not save this event.');
+        }
+        navigate('/events');
+        return;
+      }
       // 1. Create event
       const eventRes = await fetch('http://localhost:8000/events', {
         method: 'POST',
@@ -163,7 +234,7 @@ function AddEvent() {
 
   return (
     <div className="container mt-5 pt-4">
-      <h2 className="fw-bold mb-4" style={{color: '#e30613'}}>Add Event</h2>
+      <h2 className="fw-bold mb-4" style={{color: '#e30613'}}>{eventId ? 'Edit Event' : 'Add Event'}</h2>
       <form className="card shadow p-4 mx-auto" style={{maxWidth: 600, borderRadius: 16, background: '#fff'}} onSubmit={handleSubmit}>
         <div className="row">
           <div className="col-md-6">
@@ -173,7 +244,7 @@ function AddEvent() {
             </div>
             <div className="mb-3">
               <label className="form-label fw-semibold">Event Time</label>
-              <input type="time" className="form-control" name="event_time" value={form.event_time} onChange={handleChange} required />
+              <input type="time" step="1" className="form-control" name="event_time" value={form.event_time} onChange={handleChange} required />
             </div>
           </div>
           <div className="col-md-6">
@@ -204,9 +275,10 @@ function AddEvent() {
         </div>
         {error && <div className="alert alert-danger">{error}</div>}
         {success && <div className="alert alert-success">{success}</div>}
-        <button type="submit" className="btn btn-danger w-100 fw-bold" disabled={loading} style={{backgroundColor: '#e30613', border: 'none', fontSize: '1.1rem'}}>
-          {loading ? 'Submitting...' : 'Add Event'}
+        <button type="submit" className="btn btn-danger w-100 fw-bold" disabled={loading || !ready} style={{backgroundColor: '#e30613', border: 'none', fontSize: '1.1rem'}}>
+          {loading ? 'Submitting...' : eventId ? 'Save changes' : 'Add Event'}
         </button>
+        {eventId && <Link className="btn btn-light w-100 mt-2" to="/events">Cancel</Link>}
       </form>
     </div>
   );
@@ -242,12 +314,15 @@ function App() {
       <main style={{paddingTop: '80px', minHeight: '100vh', background: 'linear-gradient(180deg, #fff 0%, #f7f7f7 100%)'}}>
         <Routes>
           <Route path="/events" element={<Events />} />
-          <Route path="/add-event" element={<AddEvent />} />
+          <Route path="/add-event" element={<AddEvent key="add" />} />
+          <Route path="/edit-event/:eventId" element={<AddEvent key="edit" />} />
           <Route path="/" element={<div className="container mt-5 pt-4"><h2 className="fw-bold" style={{color: '#e30613'}}>Welcome to SportRadar!</h2></div>} />
         </Routes>
       </main>
     </Router>
   );
 }
+
+
 
 export default App;

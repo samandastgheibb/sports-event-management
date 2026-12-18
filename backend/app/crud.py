@@ -140,3 +140,23 @@ def delete_sport(db: Session, sport_id: int):
     return db_sport
 
 
+def delete_event(db: Session, event_id: int):
+    event = db.query(models.Event).filter(
+        models.Event.id == event_id
+    ).first()
+
+    if event is None:
+        return False
+
+    try:
+        db.query(models.EventTeam).filter(
+            models.EventTeam.event_id == event_id
+        ).delete()
+
+        db.delete(event)
+        db.commit()
+        return True
+
+    except Exception:
+        db.rollback()
+        raise
